@@ -20,13 +20,15 @@ How you build a voice agent determines what the trace looks like. There are two 
 
 A cascade chains together separate, single-purpose models: speech-to-text (STT) transcribes the user's audio, a language model (LLM) reasons over the text and decides what to do, and text-to-speech (TTS) synthesizes the reply. Middleware, tool calls, and retrieval steps sit in between.
 
-Because each stage is a discrete model call with a clear input and output, a cascade traces like any other agent pipeline. The trace is a tree of `STT`, `LLM`, `TTS`, tool, and middleware runs, with the pattern repeating as the conversation continues. These runs have meaningful input/output pairs (audio in → transcript out, prompt in → completion out).
+Because each stage is a discrete model call with a clear input and output, a cascade traces like any other agent pipeline. The trace is a tree of `STT`, `LLM`, `TTS`, tool, and middleware runs — stages can run in parallel, and a new STT → LLM → TTS cycle repeats for each turn of the conversation. These runs have meaningful input/output pairs (audio in → transcript out, prompt in → completion out).
+
+The two most common frameworks for building cascade voice agents are [LiveKit](/langsmith/trace-with-livekit) and [Pipecat](/langsmith/trace-with-pipecat).
 
 ### Speech-to-speech (S2S)
 
 A speech-to-speech model (such as the [OpenAI Realtime API](/langsmith/trace-openai-realtime) or [Gemini Live](/langsmith/trace-gemini-live)) processes audio natively and replies with audio over a single persistent connection — typically a WebSocket. There is no STT/LLM/TTS decomposition to trace.
 
-Instead, the model server and your client exchange a stream of **events** over the wire: audio chunks, transcription fragments, tool-call requests, turn boundaries, interruptions, and errors. The natural unit to trace is the **event payload**, not a request/response pair. Each event you record becomes one span whose content is the payload that crossed the wire. Many events carry data flowing in only one direction, so they don't have a paired input *and* output the way an LLM call does.
+Instead, the model server and your client exchange a stream of **events** over the wire: audio chunks, transcription fragments, tool-call requests, turn boundaries, interruptions, and errors. The natural unit to trace is the **event payload**, not a request/response pair. Each event you record becomes one span whose content is the payload that crossed the wire.
 
 The rest of this page describes conventions that apply to both architectures. The provider guides cover the event-stream specifics for [OpenAI Realtime](/langsmith/trace-openai-realtime) and [Gemini Live](/langsmith/trace-gemini-live).
 

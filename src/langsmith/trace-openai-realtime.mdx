@@ -6,7 +6,7 @@ description: Trace OpenAI Realtime voice agents in LangSmith using the LangSmith
 
 The [OpenAI Realtime API](https://platform.openai.com/docs/guides/realtime) powers low-latency speech-to-speech voice agents. This guide shows how to trace a Realtime app to LangSmith.
 
-OpenAI Realtime is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of typed JSON events with your application over a persistent WebSocket connection (`client.realtime.connect(model=...)` in the `openai` Python SDK), rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For our high-level philosophy on getting the most out of your voice agent traces, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
+OpenAI Realtime is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of typed JSON events with your application over a persistent WebSocket connection, rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For our high-level philosophy on getting the most out of your voice agent traces, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
 
 For a complete implementation, see the [voice demo repository](https://github.com/langchain-ai/voice-demo).
 
@@ -44,12 +44,12 @@ The server **sends back** events, which you trace. Roughly in per-turn order:
 | `rate_limits.updated` | Quota bookkeeping. | Yes |
 
 <Note>
-**The noise rule:** skip every event type ending in `.delta`, because the matching `.done` event repeats the complete payload — tracing both records everything twice. `response.output_audio.delta` in particular is the agent's voice: hundreds of chunks per response that would bury the trace. Play it to the speaker, but never make it a span.
+**The noise rule:** we recommend skipping every event type ending in `.delta`, because the matching `.done` event repeats the complete payload — tracing both records everything twice. `response.output_audio.delta` in particular is the agent's voice: hundreds of chunks per response that would bury the trace. Play it to the speaker, but leave it untraced.
 </Note>
 
 ## How events map to LangSmith runs
 
-One conversation is one trace, with a span per traced event in arrival order:
+We recommend tracing the whole conversation as a single trace, with one span per traced event in arrival order:
 
 ```text
 realtime_session                                 ← root run (chain)
@@ -62,25 +62,14 @@ realtime_session                                 ← root run (chain)
 ├─ response.created
 ├─ response.function_call_arguments.done
 ├─ response.done
-│   └─ lookup_weather × N                         ← real tool runs, nested (see below)
+│   └─ lookup_weather × N                         ← tool runs, nested under the event that announced them
 ├─ response.done                                  ← the spoken follow-up after tools
 └─ error                                          ← only if the server sent one
 ```
 
 - **A span per event, named by `event.type`, in arrival order.** The trace mirrors exactly what the server sent.
-- **Direction decides inputs vs outputs.** Events the user sent toward the model (`input_audio_buffer.*`, the transcription completion) put their payload in the span's `inputs`; everything the model or server sent back (`response.*`, `error`) goes in `outputs`.
 - **Scrub every payload.** Replace raw `bytes` (audio, base64 blobs) with a `"<N bytes>"` placeholder and truncate long strings, so transcripts, tool args, configs, and usage land intact but megabytes of audio never ship to LangSmith.
-- **The root run** opens at connect and is finalized in a `finally` block. It carries roll-up metadata (`event_count`, `duration_s`) and one combined stereo WAV attachment — left channel the user mic, right channel the agent speech recorded at the *speaker*, so audio flushed by a barge-in is never in the recording. For the attachment API itself, see [Upload files with traces](/langsmith/upload-files-with-traces).
-- **Errors** are stamped on the root run before finalizing, so a dead session never looks like a clean exit.
-
-### Tool calls become real nested runs
-
-With Realtime, tool execution is the client's job: the server announces a `function_call`, your process runs the function, sends back a `function_call_output` item, and requests the follow-up response. That execution is real work in your process, so trace it as a child run nested inside the announcing event's span.
-
-Two practical details:
-
-- Read the tool calls from **`response.done`'s payload** (`response.output` items with `type == "function_call"`), not from the earlier `response.function_call_arguments.done` events. You must wait for `response.done` anyway, since the API allows only one active response at a time.
-- Send `function_call_output` and request the follow-up `response.create()` from inside the `response.done` handler.
+- **The root run** opens at connect and is finalized in a `finally` block. It carries roll-up metadata (`event_count`, `duration_s`) and the combined audio recording. For the attachment API, see [Upload files with traces](/langsmith/upload-files-with-traces).
 
 ## Installation
 
@@ -92,7 +81,7 @@ The demo also uses `sounddevice` and `numpy` for the mic/speaker and to build th
 
 ## Set up your environment
 
-This path uses the LangSmith SDK directly — no OpenTelemetry or OTLP setup.
+The following steps demonstrate how to trace with the LangSmith SDK. You can also trace using OpenTelemetry directly — see [Trace with OpenTelemetry](/langsmith/trace-with-opentelemetry).
 
 ```bash
 export LANGSMITH_API_KEY=...
@@ -124,25 +113,21 @@ A stable `thread_id` you generate per conversation (for example, a UUID) groups 
 
 ### Step 2: Span each received event, skipping the noise
 
-Define a small helper that opens a child run for one event, routes the scrubbed payload to the run's inputs or outputs, and closes it when the block exits:
+Define a small helper that opens a child run for one event, records the scrubbed payload as the run's input, and closes it when the block exits:
 
 ```python
 from contextlib import contextmanager
 
 @contextmanager
-def event_span(parent, event, *, name, inbound):
-    """Trace one event as a child run, with its payload as input or output."""
+def event_span(parent, event, *, name):
+    """Trace one event as a child run, with its payload as the run's input."""
     payload = scrub(event)  # replace audio bytes with placeholders; truncate long strings
-    child = parent.create_child(
-        name=name,
-        run_type="chain",
-        inputs={"event": payload} if inbound else {},
-    )
+    child = parent.create_child(name=name, run_type="chain", inputs={"event": payload})
     child.post()
     try:
         yield child
     finally:
-        child.end(outputs=None if inbound else {"event": payload})
+        child.end()
         child.patch()
 ```
 
@@ -153,7 +138,7 @@ async for event in connection:
     if event.type.endswith(".delta"):
         continue  # the matching .done event repeats the full payload
 
-    with event_span(root, event, name=event.type, inbound=is_inbound(event.type)) as event_run:
+    with event_span(root, event, name=event.type) as event_run:
         ...  # your handling for this event type
 ```
 
@@ -186,7 +171,6 @@ Stamp any error on the root run, attach the WAV, then end and patch the root.
 - **One active response at a time.** Don't call `response.create()` until the prior `response.done` arrives — this is why tool outputs and the follow-up request happen inside the `response.done` handler.
 - **Always scrub before attaching payloads.** Forgetting this ships base64 audio strings to LangSmith and makes runs enormous.
 - **Finalize in `finally` and set the root error on exceptions,** or crashes produce traces that look like clean sessions — or no root at all.
-- **Record audio at the playout boundary.** Agent audio recorded at receipt includes speech the user never heard (barge-in truncation). Record what was played to the speaker instead.
 
 ## Attach the conversation audio
 
@@ -197,7 +181,20 @@ Attach a single recording of the whole conversation to the root run so you can l
 
 The Realtime API streams agent audio as `response.output_audio.delta` events; decode and write those bytes to your output device, and tap that same output to build the recording. Other providers stream audio differently, but the principle is the same: record one combined file at the client.
 
-Attach the finished file to the root run with the [attachments API](/langsmith/upload-files-with-traces). For the cross-provider rationale, see [Record a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
+Attach the finished file to the root run with the [attachments API](/langsmith/upload-files-with-traces):
+
+```python
+from langsmith.schemas import Attachment
+
+# When the conversation ends, attach the recording to the root run and finalize it
+with open(recording_path, "rb") as f:
+    root.attachments = {"conversation": Attachment(mime_type="audio/wav", data=f.read())}
+
+root.end()
+root.patch()
+```
+
+For the cross-provider rationale, see [Record a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
 
 ## Next steps
 
