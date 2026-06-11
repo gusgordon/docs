@@ -56,6 +56,7 @@ The span processor enriches LiveKit Agents' OpenTelemetry spans with LangSmith-c
 
 - Converts LiveKit span types (stt, llm, tts, agent, session, job) to LangSmith format.
 - Adds `gen_ai.prompt.*` and `gen_ai.completion.*` attributes for message visualization.
+- Surfaces LiveKit's metrics — time-to-first-token, time-to-first-byte, end-to-end latency, and other `lk.*` analysis data — as run metadata.
 - Tracks and aggregates conversation messages across the conversation.
 - Renders the whole-conversation transcript and attaches the call recording to the root run.
 
@@ -174,10 +175,6 @@ from livekit.plugins import openai as lk_openai
 
 session = AgentSession(llm=lk_openai.realtime.RealtimeModel(voice="marin"))
 ```
-
-<Note>
-Realtime models don't expose a separate text-to-speech stage, so a scripted greeting must go through `session.generate_reply(instructions='Say: "..."')` rather than `session.say(...)`.
-</Note>
 
 ### Attach the conversation audio
 

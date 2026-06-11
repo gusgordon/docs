@@ -47,10 +47,6 @@ The server **sends back** events, which you trace. Roughly in per-turn order:
 **The noise rule:** skip every event type ending in `.delta`, because the matching `.done` event repeats the complete payload — tracing both records everything twice. `response.output_audio.delta` in particular is the agent's voice: hundreds of chunks per response that would bury the trace. Play it to the speaker, but never make it a span.
 </Note>
 
-## Build the trace your way
-
-LangSmith doesn't ship a dedicated OpenAI Realtime SDK integration, so you build the trace yourself from the event stream. The upside is full control: you decide which events become spans, how they're named, and what lands in inputs versus outputs. This guide walks through an approach that works well, and you can adapt it to whatever shape you want.
-
 ## How events map to LangSmith runs
 
 One conversation is one trace, with a span per traced event in arrival order:
@@ -128,21 +124,38 @@ A stable `thread_id` you generate per conversation (for example, a UUID) groups 
 
 ### Step 2: Span each received event, skipping the noise
 
-```python
-async for event in connection:
-    if event.type == "response.output_audio.delta":
-        speaker.write(base64.b64decode(event.delta))   # play it…
-        continue                                        # …never span it
-    if event.type.endswith(".delta"):
-        continue                                        # .done repeats the payload
+Define a small helper that opens a child run for one event, routes the scrubbed payload to the run's inputs or outputs, and closes it when the block exits:
 
-    with session.event_span(event, session.now(),
-                            name=event.type,
-                            inbound=is_inbound(event.type)) as event_run:
-        ...   # your handling for this event type
+```python
+from contextlib import contextmanager
+
+@contextmanager
+def event_span(parent, event, *, name, inbound):
+    """Trace one event as a child run, with its payload as input or output."""
+    payload = scrub(event)  # replace audio bytes with placeholders; truncate long strings
+    child = parent.create_child(
+        name=name,
+        run_type="chain",
+        inputs={"event": payload} if inbound else {},
+    )
+    child.post()
+    try:
+        yield child
+    finally:
+        child.end(outputs=None if inbound else {"event": payload})
+        child.patch()
 ```
 
-`event_span` creates the child run (payload scrubbed, routed to inputs or outputs by `inbound`), posts it, and ends it when the handler body exits — so any work done inside the block nests under the event.
+Then loop over the events, skipping the `.delta` noise and tracing the rest:
+
+```python
+async for event in connection:
+    if event.type.endswith(".delta"):
+        continue  # the matching .done event repeats the full payload
+
+    with event_span(root, event, name=event.type, inbound=is_inbound(event.type)) as event_run:
+        ...  # your handling for this event type
+```
 
 ### Step 3: Run tools nested under the announcing event
 
@@ -174,6 +187,17 @@ Stamp any error on the root run, attach the WAV, then end and patch the root.
 - **Always scrub before attaching payloads.** Forgetting this ships base64 audio strings to LangSmith and makes runs enormous.
 - **Finalize in `finally` and set the root error on exceptions,** or crashes produce traces that look like clean sessions — or no root at all.
 - **Record audio at the playout boundary.** Agent audio recorded at receipt includes speech the user never heard (barge-in truncation). Record what was played to the speaker instead.
+
+## Attach the conversation audio
+
+Attach a single recording of the whole conversation to the root run so you can listen to it alongside the transcript. Two things make the recording faithful to what actually happened:
+
+- **One combined file.** Record both the user and the agent in a single file (for example, a stereo WAV with the user mic on one channel and the agent on the other) rather than separate per-event clips.
+- **Recorded as close to the client as possible.** Capture the agent's audio at the playout boundary — what was sent to the speaker — not as it arrives off the wire. This way the recording reflects what the user actually heard, including speech cut off by a barge-in.
+
+The Realtime API streams agent audio as `response.output_audio.delta` events; decode and write those bytes to your output device, and tap that same output to build the recording. Other providers stream audio differently, but the principle is the same: record one combined file at the client.
+
+Attach the finished file to the root run with the [attachments API](/langsmith/upload-files-with-traces). For the cross-provider rationale, see [Record a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
 
 ## Next steps
 

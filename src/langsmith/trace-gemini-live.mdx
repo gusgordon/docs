@@ -6,7 +6,7 @@ description: Trace Gemini Live voice agents built with the Google Agent Developm
 
 The [Gemini Live API](https://ai.google.dev/gemini-api/docs/live-api) enables low-latency, bidirectional voice interactions with Gemini models over a persistent WebSocket connection. This guide shows how to trace a Gemini Live voice agent built with the [Google Agent Development Kit (ADK)](https://google.github.io/adk-docs/streaming/) to LangSmith.
 
-Gemini Live is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of events with your application over a persistent WebSocket connection, rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For our high-level philosophy on getting the most out of your voice agent traces, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
+Gemini Live is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of events with your application over a persistent WebSocket connection, rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For our high-level principles on getting the most out of your voice agent traces, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
 
 ## The ADK Live event model
 
@@ -31,13 +31,9 @@ Two consequences shape how you trace these events:
 Audio rates differ by direction: ADK Live expects 16 kHz PCM16 input and produces 24 kHz output. If your microphone capture isn't 16 kHz, resample it on the send path.
 </Info>
 
-## Build the trace your way
-
-LangSmith doesn't ship a dedicated ADK SDK integration for the live path, so you build the trace yourself from the event stream. The upside is full control: you decide which events become spans, how they're named, and what lands in inputs versus outputs. This guide walks through an approach that works well, and you can adapt it to whatever shape you want.
-
 ## How events map to LangSmith runs
 
-One conversation is one trace, and each meaningful event becomes one span:
+To get the most out of your traces, capture each meaningful event and the data it contains in a single conversation trace, with one span per event:
 
 ```text
 realtime_session                       ← root run (combined stereo conversation.wav; ls_modality="audio")
@@ -98,25 +94,22 @@ run_config = RunConfig(
 
 ### Step 2: Open the conversation root run
 
-Start a root run for the whole conversation with `metadata={"ls_modality": "audio"}`, following the [single-trace convention](/langsmith/trace-voice-fundamentals#trace-each-conversation-as-a-single-trace). Keep this run open for the lifetime of the session and finalize it when the session ends.
-
-### Step 3: Wrap each event in a span, skipping the audio flood
-
-Factor the "should this event get a span?" decision into one place. Audio-only events are played but not traced; everything else opens a child span named after the event:
+Open one run for the whole conversation and mark it as a voice trace with `ls_modality="audio"`, following the [single-trace convention](/langsmith/trace-voice-fundamentals#trace-each-conversation-as-a-single-trace). Keep this run open for the lifetime of the session and finalize it when the session ends.
 
 ```python
-from contextlib import nullcontext
+from langsmith import RunTree
 
-def event_context(session, event):
-    """Return a span for one event, or a no-op for the agent-audio flood."""
-    if event.is_audio_only:
-        return nullcontext()
-    return session.event_span(
-        event.raw, session.now(), name=event.label, inbound=event.is_inbound
-    )
+session = RunTree(
+    name="conversation",
+    run_type="chain",
+    extra={"metadata": {"thread_id": thread_id, "model": MODEL, "ls_modality": "audio"}},
+)
+session.post()
 ```
 
-Wrap all event handling in that context. Play audio chunks as they arrive, flush the speaker on barge-in, and record the final (not fragment) transcripts:
+### Step 3: Trace each event
+
+For each event the model sends, skip the audio-only chunks (they're played to the speaker, not traced) and open a child span on the conversation root for everything else. Put the event's payload into the span — as an input for events from the user, or an output for events from the model:
 
 ```python
 async for raw_event in runner.run_live(
@@ -126,24 +119,20 @@ async for raw_event in runner.run_live(
     run_config=run_config,
 ):
     event = LiveEvent(raw_event)
-    with event_context(session, event):
-        if event.interrupted:
-            speaker.clear()                      # barge-in: flush agent audio
-        for chunk in event.audio_chunks:
-            speaker.write(chunk)                 # played, not spanned
-        if event.final_user_transcript:
-            print("user :", event.final_user_transcript)
-        if event.final_agent_transcript:
-            print("agent:", event.final_agent_transcript)
+    if event.is_audio_only:
+        continue  # agent audio is played to the speaker, but not traced
+
+    with session.event_span(event.raw, name=event.label, inbound=event.is_inbound):
+        ...  # handle the event: capture the transcript, run a tool, and so on
 ```
 
-A small `LiveEvent` wrapper around the raw event keeps this loop declarative. Expose readable properties — `audio_chunks`, `final_user_transcript`, `final_agent_transcript`, `is_audio_only`, `label`, `is_inbound` — so the run loop isn't a nest of `if event.content and event.content.parts and ...` checks.
+`session.event_span(...)` opens a child run under the conversation root, writes the scrubbed event payload to the span's inputs (for inbound events from the user) or outputs (for outbound events from the model), and closes it when the block exits.
 
-### Step 4: Handle failure and finalize
+<Note>
+`event_span` and the `LiveEvent` wrapper (which exposes readable properties such as `is_audio_only`, `label`, and `is_inbound`, so the loop isn't a nest of `if event.content and event.content.parts and ...` checks) are small helpers from the [voice demo repository](https://github.com/langchain-ai/voice-demo/blob/main/adk/events.py). Adapt them to your own code.
+</Note>
 
-Wrap the consume loop so that a stream failure is stamped on the root run (`session.run.error = f"{type(exc).__name__}: {exc}"`) *and* triggers teardown — a dead `run_live` generator otherwise hangs the app silently. Finalize the session in a `finally` block so the root run always closes.
-
-### Gotchas
+## Troubleshooting
 
 - **No transcription configs means empty-looking traces.** This is the most common failure mode. Both `input_audio_transcription` and `output_audio_transcription` must be set on the `RunConfig`.
 - **Don't accumulate transcript fragments.** Use the `finished=True` event's full text; fragments are only for live UI display.

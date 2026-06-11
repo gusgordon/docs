@@ -6,7 +6,7 @@ description: Best practices for tracing voice and audio agents in LangSmith, inc
 
 Voice agents differ from text agents in ways that change how you should trace them. A conversation is continuous, bidirectional, and interruptible: users talk over the agent, change topics mid-sentence, and expect sub-second responses. To debug and evaluate these systems, your traces need to capture the conversation as a single, audio-aware unit rather than a series of disconnected text exchanges.
 
-This page covers the core conventions for tracing voice applications in LangSmith. Follow these patterns regardless of which framework or model provider you use ([OpenAI Realtime](/langsmith/trace-openai-realtime), [Gemini Live](/langsmith/trace-gemini-live), [LiveKit](/langsmith/trace-with-livekit), or [Pipecat](/langsmith/trace-with-pipecat)).
+This page covers the core conventions for tracing voice applications in LangSmith. Follow these patterns regardless of which framework or model provider you use ([OpenAI Realtime](/langsmith/trace-openai-realtime), [Gemini Live](/langsmith/trace-gemini-live), [LiveKit](/langsmith/trace-with-livekit), [Pipecat](/langsmith/trace-with-pipecat)), or your own.
 
 <Note>
 These conventions assume you are exporting traces to LangSmith through one of the supported [tracing setups](/langsmith/observability). For audio rendering and playback in the UI, see [Log multimodal traces](/langsmith/log-multimodal-traces) and [Upload files with traces](/langsmith/upload-files-with-traces).
@@ -32,9 +32,9 @@ The rest of this page describes conventions that apply to both architectures. Th
 
 ## Core conventions
 
-These are the practices we recommend for getting the most out of voice traces in LangSmith. They aren't requirements — you're free to structure your traces however suits your application — but following them keeps voice traces consistent and easy to debug and evaluate.
+These are the practices we recommend for getting the most out of voice traces in LangSmith. You should trace your voice applications however best suits your infrastructure and implementations, but following the structure we suggest here will help to make your traces consistent and easy to debug and evaluate.
 
-We recommend three conventions:
+We recommend three high-level conventions:
 
 1. [**Trace each conversation as a single trace**](#trace-each-conversation-as-a-single-trace) instead of splitting it into multiple traces.
 2. [**Record a single combined audio file**](#record-a-single-combined-audio-file) and attach it to the root run.
@@ -54,7 +54,7 @@ If you split a conversation into multiple traces — for example, a new trace fo
 What hangs under the root run depends on your [architecture](#two-architectures-two-trace-shapes). For a cascade, the children are the model calls and middleware:
 
 ```text
-realtime_session                  ← root run (whole conversation; combined audio; ls_modality="audio")
+conversation                      ← root run (whole conversation; combined audio; ls_modality="audio")
 │
 ├─ stt                            ← a transcription call
 ├─ llm                            ← a model call (may include middleware and tool runs)
@@ -65,7 +65,7 @@ realtime_session                  ← root run (whole conversation; combined aud
 For a speech-to-speech agent, the children are the **events** that crossed the socket:
 
 ```text
-realtime_session                  ← root run (whole conversation; combined audio; ls_modality="audio")
+conversation                      ← root run (whole conversation; combined audio; ls_modality="audio")
 │
 ├─ input_transcription            ← a fragment of the user's speech transcript
 ├─ output_transcription           ← a fragment of the agent's speech transcript
@@ -93,7 +93,7 @@ Attach the file using the [attachments API](/langsmith/upload-files-with-traces)
 from langsmith import traceable
 from langsmith.schemas import Attachment
 
-@traceable(name="realtime_session", metadata={"ls_modality": "audio"})
+@traceable(name="conversation", metadata={"ls_modality": "audio"})
 def run_conversation(session_id: str, conversation_audio: bytes):
     # conversation_audio: a single recording of what was played to the client
     # (e.g. stereo WAV — user mic on L, agent speech at the speaker on R)
@@ -113,7 +113,7 @@ Set the `ls_modality` metadata field to `"audio"` on the root run. This flags th
 from langsmith import traceable
 
 @traceable(
-    name="realtime_session",
+    name="conversation",
     metadata={"ls_modality": "audio"},
 )
 def run_conversation(session_id: str):
@@ -135,7 +135,6 @@ Beyond `ls_modality`, attach metadata that helps you filter and segment voice tr
 | `model` | The speech-to-speech model, or the STT/LLM/TTS models in a cascade. |
 | Voice / language | The voice and detected language. |
 | `event_count` / `duration_s` | Roll-up metadata describing the conversation. |
-| Latency | Time-to-first-token and end-to-end response latency. |
 
 ## Redaction and privacy
 
@@ -144,7 +143,6 @@ Conversation audio frequently contains personally identifiable information (PII)
 - Review [Mask inputs and outputs](/langsmith/mask-inputs-outputs) to redact sensitive fields.
 - Scrub binary payloads from recorded events — replace raw audio `bytes` with a placeholder and truncate long strings — so spans stay small and readable.
 - Consider redacting or omitting the conversation audio in regulated environments.
-- Sample which conversations you store in full to reduce data volume and exposure.
 
 ## Next steps
 
