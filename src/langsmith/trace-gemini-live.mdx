@@ -6,20 +6,11 @@ description: Trace Gemini Live voice agents built with the Google Agent Developm
 
 The [Gemini Live API](https://ai.google.dev/gemini-api/docs/live-api) enables low-latency, bidirectional voice interactions with Gemini models over a persistent WebSocket connection. This guide shows how to trace a Gemini Live voice agent built with the [Google Agent Development Kit (ADK)](https://google.github.io/adk-docs/streaming/) to LangSmith.
 
-Before you start, read [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals). Gemini Live is a [speech-to-speech](/langsmith/trace-voice-fundamentals#speech-to-speech-s2s) architecture, so this guide applies the conventions for that shape: one conversation is one trace, you trace the **event payloads** that cross the wire (not turns), and you attach a single combined audio recording to the root run with `ls_modality="audio"`.
-
-## Why you build the trace yourself
-
-ADK ships standard `gen_ai.*` OpenTelemetry instrumentation for its non-live execution paths (`Runner.run`, `BaseAgent.run_async`, `FunctionTool.run_async`, and so on). But `Runner.run_live` — the entire voice loop — is **not** instrumented. If you wire up OpenTelemetry and expect spans from the live path, you get a single empty root and nothing inside it.
-
-This is the same situation as the [OpenAI Realtime API](/langsmith/trace-openai-realtime): the framework hands you an event stream from a remote service, so you observe that stream and build the trace yourself with the LangSmith SDK. As a rule of thumb across voice frameworks:
-
-- **OpenTelemetry** — the framework runs the pipeline in-process and emits its own spans ([LiveKit](/langsmith/trace-with-livekit), [Pipecat](/langsmith/trace-with-pipecat)). You translate those spans.
-- **SDK** — the framework hands you an event stream from a remote service (OpenAI Realtime, Gemini Live via ADK). You build the trace.
+Gemini Live is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of events with your application over a persistent WebSocket connection, rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For the conventions that apply to any voice agent, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
 
 ## The ADK Live event model
 
-The biggest conceptual difference from other realtime APIs is that ADK Live has no event `type` tag. Every item yielded by `runner.run_live(...)` is the same class (`google.adk.events.Event`), and **every interesting field is optional**. The "kind" of an event is implicit in *which fields are populated*:
+ADK Live has no event `type` tag. Every item yielded by `runner.run_live(...)` is the same class (`google.adk.events.Event`), and **every interesting field is optional**. The "kind" of an event is implicit in *which fields are populated*:
 
 | Populated field | Meaning |
 | --- | --- |
@@ -39,6 +30,10 @@ Two consequences shape how you trace these events:
 <Info>
 Audio rates differ by direction: ADK Live expects 16 kHz PCM16 input and produces 24 kHz output. If your microphone capture isn't 16 kHz, resample it on the send path.
 </Info>
+
+## Build the trace your way
+
+LangSmith doesn't ship a dedicated ADK SDK integration for the live path, so you build the trace yourself from the event stream. The upside is full control: you decide which events become spans, how they're named, and what lands in inputs versus outputs. This guide walks through an approach that works well, and you can adapt it to whatever shape you want.
 
 ## How events map to LangSmith runs
 
@@ -61,8 +56,8 @@ A few conventions specific to ADK Live:
 - **Span names are derived, not given.** Because there's no `type` tag, derive the span name from the same field inspection: `interrupted`, `turn_complete`, `input_transcription`, `output_transcription`, `function_call: <name>`, `function_response: <name>`, with `event` as the fallback.
 - **Direction.** Events carrying the user's transcription land in the span's `inputs`; everything the model or server sends back lands in `outputs`.
 - **Skip the audio flood.** Events whose only payload is agent audio are played but never spanned — a few minutes of conversation produces thousands of them. Scrub everything you do record: replace audio `bytes` with a `"<N bytes>"` placeholder and truncate long strings.
-- **Don't synthesize tool runs.** ADK executes the registered Python function *itself* between the `function_call` and `function_response` events — your client never runs the tool. Record those two events as the source of truth and synthesize nothing. (This contrasts with OpenAI Realtime, where the client runs the tool and gets a real nested tool run.)
-- **Root run and audio.** Stamp roll-up metadata (`event_count`, `duration_s`) and any stream error on the root run before finalizing it, and attach one combined recording — see [Record a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
+- **Don't synthesize tool runs.** ADK executes the registered Python function *itself* between the `function_call` and `function_response` events — your client never runs the tool. Record those two events as the source of truth and synthesize nothing.
+- **Root run and audio.** Stamp roll-up metadata (`event_count`, `duration_s`) and any stream error on the root run before finalizing it, and attach one combined recording — see [Record a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file). For the attachment API itself, see [Upload files with traces](/langsmith/upload-files-with-traces).
 
 ## Installation
 
@@ -158,17 +153,13 @@ Wrap the consume loop so that a stream failure is stamped on the root run (`sess
 - **Resample the mic** if your capture isn't 16 kHz (ADK input is 16 kHz, output is 24 kHz).
 - **Mute ADK's startup noise** for a console UI: `logging.getLogger("google_adk").setLevel(logging.ERROR)` suppresses the experimental-feature warning for `run_live` and the MCP-not-installed line.
 
-## View your trace
-
-Open your project in [LangSmith](https://smith.langchain.com) and filter for voice traces (`ls_modality="audio"`). Each conversation appears as a single trace whose child spans are the events that crossed the wire, with the combined audio recording attached to the root run.
-
 ## Next steps
 
 <CardGroup cols={2}>
   <Card title="Voice fundamentals" icon="waveform" href="/langsmith/trace-voice-fundamentals">
     Core conventions for tracing voice agents.
   </Card>
-  <Card title="Evaluate voice agents" icon="checklist" href="/langsmith/evaluate-voice-agents">
-    Evaluate transcripts, audio, and conversation outcomes.
+  <Card title="Upload files with traces" icon="paperclip" href="/langsmith/upload-files-with-traces">
+    Attach the conversation audio recording to your trace.
   </Card>
 </CardGroup>

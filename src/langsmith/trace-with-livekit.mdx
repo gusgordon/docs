@@ -147,7 +147,7 @@ Use `ctx.job.id`, not `ctx.room.name`. In console mode the room name is always t
 
 ### Step 3: Attach a call recording (optional)
 
-Point the processor at the file LiveKit writes; it base64-attaches the recording to the root span as `audio/ogg`, following the [combined-audio convention](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
+Point the processor at the file LiveKit writes; it base64-attaches the recording to the root span as `audio/ogg`, following the [combined-audio convention](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file). For the underlying attachment API, see [Upload files with traces](/langsmith/upload-files-with-traces).
 
 ```python
 @server.rtc_session()
@@ -193,7 +193,7 @@ To put your own LangChain or LangGraph agent in the `llm` slot, set `LANGSMITH_T
   <Card title="Voice fundamentals" icon="waveform" href="/langsmith/trace-voice-fundamentals">
     Core conventions for tracing voice agents.
   </Card>
-  <Card title="Evaluate voice agents" icon="checklist" href="/langsmith/evaluate-voice-agents">
-    Evaluate transcripts, audio, and conversation outcomes.
+  <Card title="Upload files with traces" icon="paperclip" href="/langsmith/upload-files-with-traces">
+    Attach the conversation audio recording to your trace.
   </Card>
 </CardGroup>

@@ -4,19 +4,15 @@ sidebarTitle: OpenAI Realtime
 description: Trace OpenAI Realtime voice agents in LangSmith using the LangSmith SDK.
 ---
 
-The [OpenAI Realtime API](https://platform.openai.com/docs/guides/realtime) powers low-latency speech-to-speech voice agents over a persistent WebSocket connection. This guide shows how to trace a Realtime app to LangSmith.
+The [OpenAI Realtime API](https://platform.openai.com/docs/guides/realtime) powers low-latency speech-to-speech voice agents. This guide shows how to trace a Realtime app to LangSmith.
 
-Before you start, read [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals). OpenAI Realtime is a [speech-to-speech](/langsmith/trace-voice-fundamentals#speech-to-speech-s2s) architecture, so this guide applies the conventions for that shape: one conversation is one trace, you trace the **event payloads** that cross the wire (not turns), and you attach a single combined audio recording to the root run with `ls_modality="audio"`.
+OpenAI Realtime is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of typed JSON events with your application over a persistent WebSocket connection (`client.realtime.connect(model=...)` in the `openai` Python SDK), rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For the conventions that apply to any voice agent, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
 
 For a complete implementation, see the [demo repository](https://github.com/langchain-ai/voice-agents-tracing).
 
-## Why you build the trace yourself
-
-OpenAI Realtime has no telemetry of its own. It is a WebSocket connection (`client.realtime.connect(model=...)` in the `openai` Python SDK) carrying a bidirectional stream of typed JSON events — there are no OpenTelemetry spans, callbacks, or tracing hooks. To get a trace, you observe the event stream and build the trace yourself with the LangSmith SDK. (This is the opposite of [LiveKit](/langsmith/trace-with-livekit) and [Pipecat](/langsmith/trace-with-pipecat), which run in-process and emit OTel spans you translate.)
+## The event model
 
 Every event has a discriminated `type` string, so dispatch is a simple match on `event.type`.
-
-## The event model
 
 The client **sends** events to configure the session and stream audio. You don't trace these as spans — they're requests, and their effects come back as server events:
 
@@ -51,6 +47,10 @@ The server **sends back** events, which you trace. Roughly in per-turn order:
 **The noise rule:** skip every event type ending in `.delta`, because the matching `.done` event repeats the complete payload — tracing both records everything twice. `response.output_audio.delta` in particular is the agent's voice: hundreds of chunks per response that would bury the trace. Play it to the speaker, but never make it a span.
 </Note>
 
+## Build the trace your way
+
+LangSmith doesn't ship a dedicated OpenAI Realtime SDK integration, so you build the trace yourself from the event stream. The upside is full control: you decide which events become spans, how they're named, and what lands in inputs versus outputs. This guide walks through an approach that works well, and you can adapt it to whatever shape you want.
+
 ## How events map to LangSmith runs
 
 One conversation is one trace, with a span per traced event in arrival order:
@@ -74,12 +74,12 @@ realtime_session                                 ← root run (chain)
 - **A span per event, named by `event.type`, in arrival order.** The trace mirrors exactly what the server sent.
 - **Direction decides inputs vs outputs.** Events the user sent toward the model (`input_audio_buffer.*`, the transcription completion) put their payload in the span's `inputs`; everything the model or server sent back (`response.*`, `error`) goes in `outputs`.
 - **Scrub every payload.** Replace raw `bytes` (audio, base64 blobs) with a `"<N bytes>"` placeholder and truncate long strings, so transcripts, tool args, configs, and usage land intact but megabytes of audio never ship to LangSmith.
-- **The root run** opens at connect and is finalized in a `finally` block. It carries roll-up metadata (`event_count`, `duration_s`) and one combined stereo WAV attachment — left channel the user mic, right channel the agent speech recorded at the *speaker*, so audio flushed by a barge-in is never in the recording.
+- **The root run** opens at connect and is finalized in a `finally` block. It carries roll-up metadata (`event_count`, `duration_s`) and one combined stereo WAV attachment — left channel the user mic, right channel the agent speech recorded at the *speaker*, so audio flushed by a barge-in is never in the recording. For the attachment API itself, see [Upload files with traces](/langsmith/upload-files-with-traces).
 - **Errors** are stamped on the root run before finalizing, so a dead session never looks like a clean exit.
 
 ### Tool calls become real nested runs
 
-With Realtime, tool execution is the client's job: the server announces a `function_call`, your process runs the function, sends back a `function_call_output` item, and requests the follow-up response. That execution is real work in your process, so trace it as a child run nested inside the announcing event's span. (Contrast with [Gemini Live via ADK](/langsmith/trace-gemini-live), where the framework runs the tool and you only observe `function_call` / `function_response` events.)
+With Realtime, tool execution is the client's job: the server announces a `function_call`, your process runs the function, sends back a `function_call_output` item, and requests the follow-up response. That execution is real work in your process, so trace it as a child run nested inside the announcing event's span.
 
 Two practical details:
 
@@ -181,7 +181,7 @@ Stamp any error on the root run, attach the WAV, then end and patch the root.
   <Card title="Voice fundamentals" icon="waveform" href="/langsmith/trace-voice-fundamentals">
     Core conventions for tracing voice agents.
   </Card>
-  <Card title="Evaluate voice agents" icon="checklist" href="/langsmith/evaluate-voice-agents">
-    Evaluate transcripts, audio, and conversation outcomes.
+  <Card title="Upload files with traces" icon="paperclip" href="/langsmith/upload-files-with-traces">
+    Attach the conversation audio recording to your trace.
   </Card>
 </CardGroup>

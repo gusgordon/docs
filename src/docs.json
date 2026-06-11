@@ -598,7 +598,6 @@
                       "pages": [
                         "langsmith/evaluate-chatbot-tutorial",
                         "langsmith/evaluate-rag-tutorial",
-                        "langsmith/evaluate-voice-agents",
                         "langsmith/test-react-agent-pytest",
                         "langsmith/evaluate-complex-agent",
                         "langsmith/run-backtests-new-agent"

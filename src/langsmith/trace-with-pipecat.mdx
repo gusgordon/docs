@@ -123,7 +123,7 @@ span_processor.register_recording(
 )
 ```
 
-`recorder` is anything with a `save_recording()` method. Record at the device-write boundary (tap `write_audio_frame` on the output transport) so the WAV captures what was actually heard — agent audio truncated by barge-in never makes it in. See [recording a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
+`recorder` is anything with a `save_recording()` method. Record at the device-write boundary (tap `write_audio_frame` on the output transport) so the WAV captures what was actually heard — agent audio truncated by barge-in never makes it in. See [recording a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file) and, for the underlying attachment API, [Upload files with traces](/langsmith/upload-files-with-traces).
 
 ## Use a LangGraph agent as the brain
 
@@ -169,7 +169,7 @@ When an agent fills the LLM slot, only the final answer should be spoken, but th
   <Card title="Voice fundamentals" icon="waveform" href="/langsmith/trace-voice-fundamentals">
     Core conventions for tracing voice agents.
   </Card>
-  <Card title="Evaluate voice agents" icon="checklist" href="/langsmith/evaluate-voice-agents">
-    Evaluate transcripts, audio, and conversation outcomes.
+  <Card title="Upload files with traces" icon="paperclip" href="/langsmith/upload-files-with-traces">
+    Attach the conversation audio recording to your trace.
   </Card>
 </CardGroup>

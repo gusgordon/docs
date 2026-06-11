@@ -32,7 +32,9 @@ The rest of this page describes conventions that apply to both architectures. Th
 
 ## Core conventions
 
-There are three conventions that make voice traces useful in LangSmith:
+These are the practices we recommend for getting the most out of voice traces in LangSmith. They aren't requirements — you're free to structure your traces however suits your application — but following them keeps voice traces consistent and easy to debug and evaluate.
+
+We recommend three conventions:
 
 1. [**Trace each conversation as a single trace**](#trace-each-conversation-as-a-single-trace) instead of splitting it into multiple traces.
 2. [**Record a single combined audio file**](#record-a-single-combined-audio-file) and attach it to the root run.
@@ -40,9 +42,9 @@ There are three conventions that make voice traces useful in LangSmith:
 
 ### Trace each conversation as a single trace
 
-A conversation is a single interaction, so it should be a single trace, with the individual model calls or events nested underneath one root run that represents the whole conversation.
+A conversation is a single interaction, so we recommend keeping it in a single trace, with the individual model calls or events nested underneath one root run that represents the whole conversation.
 
-Don't split a conversation into multiple traces. If you start a new trace for each exchange, you lose the information that lives *between* exchanges:
+If you split a conversation into multiple traces — for example, a new trace for each exchange — you lose the information that lives *between* exchanges:
 
 - **Interruptions** — when the user talks over the agent and the agent stops (barge-in).
 - **Timing and latency** — gaps between speakers, and how long the agent took to respond.
@@ -74,7 +76,7 @@ realtime_session                  ← root run (whole conversation; combined aud
 ```
 
 <Note>
-A voice agent has no reliable notion of a "turn" — speakers overlap, interrupt, and trail off. Don't group runs into synthetic turns. Trace the real units instead: the model calls in a cascade, or the event payloads in a speech-to-speech stream.
+A voice agent has no reliable notion of a "turn" — speakers overlap, interrupt, and trail off. We recommend tracing the real units rather than grouping runs into synthetic turns: the model calls in a cascade, or the event payloads in a speech-to-speech stream.
 </Note>
 
 For background on grouping related runs, see [Nest traces](/langsmith/nest-traces). To group several separate sessions for one user, use [Threads](/langsmith/threads).
@@ -153,8 +155,8 @@ Conversation audio frequently contains personally identifiable information (PII)
   <Card title="Trace Gemini Live" icon="microphone" href="/langsmith/trace-gemini-live">
     Trace voice agents built on the Gemini Live API.
   </Card>
-  <Card title="Evaluate voice agents" icon="checklist" href="/langsmith/evaluate-voice-agents">
-    Evaluate voice quality, transcripts, and conversation outcomes.
+  <Card title="Upload files with traces" icon="paperclip" href="/langsmith/upload-files-with-traces">
+    Attach the conversation audio recording to your trace.
   </Card>
   <Card title="Log multimodal traces" icon="photo" href="/langsmith/log-multimodal-traces">
     Render audio and other media in the LangSmith UI.
