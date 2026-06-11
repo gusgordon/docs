@@ -6,11 +6,11 @@ description: Trace Gemini Live voice agents built with the Google Agent Developm
 
 The [Gemini Live API](https://ai.google.dev/gemini-api/docs/live-api) enables low-latency, bidirectional voice interactions with Gemini models over a persistent WebSocket connection. This guide shows how to trace a Gemini Live voice agent built with the [Google Agent Development Kit (ADK)](https://google.github.io/adk-docs/streaming/) to LangSmith.
 
-Gemini Live is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of events with your application over a persistent WebSocket connection, rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For the conventions that apply to any voice agent, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
+Gemini Live is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of events with your application over a persistent WebSocket connection, rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For our high-level philosophy on getting the most out of your voice agent traces, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
 
 ## The ADK Live event model
 
-ADK Live has no event `type` tag. Every item yielded by `runner.run_live(...)` is the same class (`google.adk.events.Event`), and **every interesting field is optional**. The "kind" of an event is implicit in *which fields are populated*:
+As the conversation runs, ADK streams a series of events to your application. Every event has the same shape, and most of its fields are optional — so you determine what an event represents from *which fields are populated*:
 
 | Populated field | Meaning |
 | --- | --- |

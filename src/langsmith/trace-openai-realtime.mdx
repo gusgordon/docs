@@ -6,9 +6,9 @@ description: Trace OpenAI Realtime voice agents in LangSmith using the LangSmith
 
 The [OpenAI Realtime API](https://platform.openai.com/docs/guides/realtime) powers low-latency speech-to-speech voice agents. This guide shows how to trace a Realtime app to LangSmith.
 
-OpenAI Realtime is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of typed JSON events with your application over a persistent WebSocket connection (`client.realtime.connect(model=...)` in the `openai` Python SDK), rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For the conventions that apply to any voice agent, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
+OpenAI Realtime is a speech-to-speech model: it processes audio natively and exchanges a continuous stream of typed JSON events with your application over a persistent WebSocket connection (`client.realtime.connect(model=...)` in the `openai` Python SDK), rather than making discrete request/response calls. The sections below walk through those events and how to turn them into a LangSmith trace. For our high-level philosophy on getting the most out of your voice agent traces, see [Voice tracing fundamentals](/langsmith/trace-voice-fundamentals).
 
-For a complete implementation, see the [demo repository](https://github.com/langchain-ai/voice-agents-tracing).
+For a complete implementation, see the [voice demo repository](https://github.com/langchain-ai/voice-demo).
 
 ## The event model
 
