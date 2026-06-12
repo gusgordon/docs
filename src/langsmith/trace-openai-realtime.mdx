@@ -12,9 +12,9 @@ For a complete implementation, see the [voice demo repository](https://github.co
 
 ## The event model
 
-Every event has a discriminated `type` string, so dispatch is a simple match on `event.type`.
+Every event has a discriminated `type` string that indicates what type of event it represents - audio, tool call, etc.
 
-The client **sends** events to configure the session and stream audio. You don't trace these as spans — they're requests, and their effects come back as server events:
+The client **sends** events to configure the session and stream audio:
 
 | Client event | What it does |
 | --- | --- |
@@ -23,7 +23,7 @@ The client **sends** events to configure the session and stream audio. You don't
 | `conversation.item.create` | Add an item — used to return a `function_call_output` after running a tool. |
 | `response.create` | Ask the model to generate a response (needed explicitly when turn detection uses `create_response: false`). |
 
-The server **sends back** events, which you trace. Roughly in per-turn order:
+The server **sends back** events:
 
 | Server event | What it carries | Traced? |
 | --- | --- | --- |
@@ -43,9 +43,7 @@ The server **sends back** events, which you trace. Roughly in per-turn order:
 | `error` | Server-reported error. | Yes |
 | `rate_limits.updated` | Quota bookkeeping. | Yes |
 
-<Note>
-**The noise rule:** we recommend skipping every event type ending in `.delta`, because the matching `.done` event repeats the complete payload — tracing both records everything twice. `response.output_audio.delta` in particular is the agent's voice: hundreds of chunks per response that would bury the trace. Play it to the speaker, but leave it untraced.
-</Note>
+
 
 ## How events map to LangSmith runs
 
@@ -67,9 +65,9 @@ realtime_session                                 ← root run (chain)
 └─ error                                          ← only if the server sent one
 ```
 
-- **A span per event, named by `event.type`, in arrival order.** The trace mirrors exactly what the server sent.
-- **Scrub every payload.** Replace raw `bytes` (audio, base64 blobs) with a `"<N bytes>"` placeholder and truncate long strings, so transcripts, tool args, configs, and usage land intact but megabytes of audio never ship to LangSmith.
-- **The root run** opens at connect and is finalized in a `finally` block. It carries roll-up metadata (`event_count`, `duration_s`) and the combined audio recording. For the attachment API, see [Upload files with traces](/langsmith/upload-files-with-traces).
+<Note>
+**The noise rule:** we recommend skipping every event type ending in `.delta`, because the matching `.done` event repeats the complete payload — tracing both records everything twice. `response.output_audio.delta` in particular is the agent's voice: hundreds of chunks per response that would bury the trace. Play it to the speaker, but leave it untraced.
+</Note>
 
 ## Installation
 
@@ -91,6 +89,10 @@ export OPENAI_API_KEY=...
 ```
 
 ## Quickstart
+
+<Note>
+This guide focuses on the tracing layer. It assumes you already have a working Realtime app: the WebSocket `connection`, the `session.update` configuration, and your microphone and speaker I/O. For a complete, runnable implementation, see the [voice demo repository](https://github.com/langchain-ai/voice-demo/tree/main/src/voice_demo/openai). Enable `input_audio_transcription` (and the agent transcript) in your `session.update`, or the transcription events that make the trace readable never arrive.
+</Note>
 
 ### Step 1: Open the conversation root at connect time
 
@@ -121,7 +123,7 @@ from contextlib import contextmanager
 @contextmanager
 def event_span(parent, event, *, name):
     """Trace one event as a child run, with its payload as the run's input."""
-    payload = scrub(event)  # replace audio bytes with placeholders; truncate long strings
+    payload = event.model_dump(mode="json")
     child = parent.create_child(name=name, run_type="chain", inputs={"event": payload})
     child.post()
     try:
@@ -131,7 +133,7 @@ def event_span(parent, event, *, name):
         child.patch()
 ```
 
-Then loop over the events, skipping the `.delta` noise and tracing the rest:
+Then loop over the events from your open Realtime `connection`, skipping the `.delta` noise and tracing the rest:
 
 ```python
 async for event in connection:
@@ -145,6 +147,8 @@ async for event in connection:
 ### Step 3: Run tools nested under the announcing event
 
 ```python
+import json
+
 from langsmith.run_helpers import tracing_context
 
 if event.type == "response.done":
@@ -161,16 +165,6 @@ if event.type == "response.done":
         await connection.response.create()   # ask for the spoken follow-up
 ```
 
-### Step 4: Finalize in a `finally` block
-
-Stamp any error on the root run, attach the WAV, then end and patch the root.
-
-### Gotchas
-
-- **`create_response: false` requires a manual `response.create()`.** If your turn-detection config disables auto-response (to wait for the user transcript before replying), you must send `response.create()` yourself or the agent never answers.
-- **One active response at a time.** Don't call `response.create()` until the prior `response.done` arrives — this is why tool outputs and the follow-up request happen inside the `response.done` handler.
-- **Always scrub before attaching payloads.** Forgetting this ships base64 audio strings to LangSmith and makes runs enormous.
-- **Finalize in `finally` and set the root error on exceptions,** or crashes produce traces that look like clean sessions — or no root at all.
 
 ## Attach the conversation audio
 

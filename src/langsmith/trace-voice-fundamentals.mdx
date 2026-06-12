@@ -20,13 +20,13 @@ How you build a voice agent determines what the trace looks like. There are two 
 
 A cascade chains together separate, single-purpose models: speech-to-text (STT) transcribes the user's audio, a language model (LLM) reasons over the text and decides what to do, and text-to-speech (TTS) synthesizes the reply. Middleware, tool calls, and retrieval steps sit in between.
 
-Because each stage is a discrete model call with a clear input and output, a cascade traces like any other agent pipeline. The trace is a tree of `STT`, `LLM`, `TTS`, tool, and middleware runs — stages can run in parallel, and a new STT → LLM → TTS cycle repeats for each turn of the conversation. These runs have meaningful input/output pairs (audio in → transcript out, prompt in → completion out).
+Because each stage is a discrete model call with a clear input and output, a cascade traces like any other agent pipeline. The trace is a tree of `STT`, `LLM`, `TTS`, tool, and middleware runs: stages can run in parallel, and a new STT → LLM → TTS cycle repeats for each turn of the conversation. These runs have meaningful input/output pairs (audio in → transcript out, prompt in → completion out).
 
 The two most common frameworks for building cascade voice agents are [LiveKit](/langsmith/trace-with-livekit) and [Pipecat](/langsmith/trace-with-pipecat).
 
 ### Speech-to-speech (S2S)
 
-A speech-to-speech model (such as the [OpenAI Realtime API](/langsmith/trace-openai-realtime) or [Gemini Live](/langsmith/trace-gemini-live)) processes audio natively and replies with audio over a single persistent connection — typically a WebSocket. There is no STT/LLM/TTS decomposition to trace.
+A speech-to-speech model (such as the [OpenAI Realtime API](/langsmith/trace-openai-realtime) or [Gemini Live](/langsmith/trace-gemini-live)) processes audio natively and replies with audio over a single persistent connection, typically a WebSocket. There is no STT/LLM/TTS decomposition to trace.
 
 Instead, the model server and your client exchange a stream of **events** over the wire: audio chunks, transcription fragments, tool-call requests, turn boundaries, interruptions, and errors. The natural unit to trace is the **event payload**, not a request/response pair. Each event you record becomes one span whose content is the payload that crossed the wire.
 
@@ -46,7 +46,7 @@ We recommend three high-level conventions:
 
 A conversation is a single interaction, so we recommend keeping it in a single trace, with the individual model calls or events nested underneath one root run that represents the whole conversation.
 
-If you split a conversation into multiple traces — for example, a new trace for each exchange — you lose the information that lives *between* exchanges:
+If you split a conversation into multiple traces (for example, a new trace for each exchange), you lose the information that lives *between* exchanges:
 
 - **Interruptions** — when the user talks over the agent and the agent stops (barge-in).
 - **Timing and latency** — gaps between speakers, and how long the agent took to respond.
@@ -126,25 +126,6 @@ def run_conversation(session_id: str):
 Set `ls_modality` on the **root run** so the entire conversation is identified as a voice interaction. See [Metadata parameters reference](/langsmith/ls-metadata-parameters) for other `ls_` metadata fields.
 </Note>
 
-## Recommended metadata
-
-Beyond `ls_modality`, attach metadata that helps you filter and segment voice traces during debugging and evaluation:
-
-| Field | Description |
-| --- | --- |
-| `ls_modality` | Set to `"audio"` to mark the trace as voice. |
-| `session_id` / `thread_id` | Group related sessions for one user. |
-| `model` | The speech-to-speech model, or the STT/LLM/TTS models in a cascade. |
-| Voice / language | The voice and detected language. |
-| `event_count` / `duration_s` | Roll-up metadata describing the conversation. |
-
-## Redaction and privacy
-
-Conversation audio frequently contains personally identifiable information (PII). Before recording audio in production:
-
-- Review [Mask inputs and outputs](/langsmith/mask-inputs-outputs) to redact sensitive fields.
-- Scrub binary payloads from recorded events — replace raw audio `bytes` with a placeholder and truncate long strings — so spans stay small and readable.
-- Consider redacting or omitting the conversation audio in regulated environments.
 
 ## Next steps
 
@@ -154,6 +135,12 @@ Conversation audio frequently contains personally identifiable information (PII)
   </Card>
   <Card title="Trace Gemini Live" icon="microphone" href="/langsmith/trace-gemini-live">
     Trace voice agents built on the Gemini Live API.
+  </Card>
+  <Card title="Trace LiveKit" icon="microphone" href="/langsmith/trace-with-livekit">
+    Trace voice agents built with LiveKit Agents.
+  </Card>
+  <Card title="Trace Pipecat" icon="microphone" href="/langsmith/trace-with-pipecat">
+    Trace voice agents built with Pipecat.
   </Card>
   <Card title="Upload files with traces" icon="paperclip" href="/langsmith/upload-files-with-traces">
     Attach the conversation audio recording to your trace.

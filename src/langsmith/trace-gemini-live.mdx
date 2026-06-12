@@ -10,7 +10,7 @@ Gemini Live is a speech-to-speech model: it processes audio natively and exchang
 
 ## The ADK Live event model
 
-As the conversation runs, ADK streams a series of events to your application. Each event reports something that happened in the conversation — a chunk of audio, a transcript fragment, a tool call, a turn boundary, or an interruption. Every event has the same shape, and most of its fields are optional, so you determine what an event represents from *which fields are populated*:
+As the conversation runs, ADK streams a series of events to your application. Each event reports something that happened in the conversation: a chunk of audio, a transcript fragment, a tool call, a turn boundary, or an interruption. Every event has the same shape, and most of its fields are optional, so you determine what an event represents from *which fields are populated*:
 
 | Populated field | Meaning |
 | --- | --- |
@@ -59,9 +59,11 @@ export GOOGLE_API_KEY=...
 
 ## Quickstart
 
-### Step 1: Enable transcription
+<Note>
+This guide focuses on the tracing layer. It assumes you already have a working ADK Live app: the `LlmAgent`, `Runner`, and `LiveRequestQueue` that produce the `run_live` event stream, plus your microphone and speaker I/O. For a complete, runnable implementation of all of that, see the [voice demo repository](https://github.com/langchain-ai/voice-demo/tree/main/src/voice_demo/adk).
+</Note>
 
-Enable input and output transcription in the `RunConfig`, or there is nothing useful to trace:
+### Step 1: Build the RunConfig
 
 ```python
 from google.adk.agents.run_config import RunConfig, StreamingMode
@@ -76,12 +78,8 @@ run_config = RunConfig(
 ```
 
 <Note>
-Transcription is opt-in: you get no transcripts at all unless both `input_audio_transcription` and `output_audio_transcription` are set. The `finished=True` transcription event carries the complete utterance, so there's no need to accumulate fragments client-side.
+We highly recommend that you enable input and output transcription, as this makes your traces more useful and easier to debug.
 </Note>
-
-<Info>
-Audio rates differ by direction: ADK Live expects 16 kHz PCM16 input and produces 24 kHz output. If your microphone capture isn't 16 kHz, resample it on the send path.
-</Info>
 
 ### Step 2: Open the conversation root run
 
@@ -100,7 +98,45 @@ session.post()
 
 ### Step 3: Trace each event
 
-For each event the model sends, open a child span on the conversation root and record the event's payload as the span's input.
+Define a small helper that opens a child run for one event, records its scrubbed payload, and closes it when the block exits. The `scrub` pass replaces raw audio bytes with a placeholder so the spans stay small:
+
+```python
+from contextlib import contextmanager
+
+
+def scrub(obj):
+    """Replace raw audio bytes with a placeholder so spans stay small."""
+    if isinstance(obj, bytes):
+        return f"<{len(obj)} bytes>"
+    if isinstance(obj, dict):
+        return {k: scrub(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [scrub(v) for v in obj]
+    return obj
+
+
+@contextmanager
+def event_span(parent, event, *, name, inbound):
+    """Trace one event as a child run under the conversation root.
+
+    User-to-model events land in `inputs`; model-to-user events land in
+    `outputs`, so the trace reads in the natural direction of flow.
+    """
+    payload = scrub(event.raw.model_dump())
+    child = parent.create_child(
+        name=name,
+        run_type="chain",
+        inputs=payload if inbound else {},
+    )
+    child.post()
+    try:
+        yield child
+    finally:
+        child.end(outputs={} if inbound else payload)
+        child.patch()
+```
+
+Then loop over the events from your app's `run_live` stream, skipping the audio-only chunks and spanning the rest. `runner`, `adk_session`, and `queue` come from your ADK Live app (see the [demo agent](https://github.com/langchain-ai/voice-demo/blob/main/src/voice_demo/adk/agent.py)); `LiveEvent` is the wrapper defined in the note below:
 
 ```python
 async for raw_event in runner.run_live(
@@ -111,21 +147,50 @@ async for raw_event in runner.run_live(
 ):
     event = LiveEvent(raw_event)
     if event.is_audio_only:
-        continue  # agent audio is played to the speaker, but not traced
+        continue  # tracing audio will make your traces very noisy
 
-    with session.event_span(event.raw, name=event.label):
+    with event_span(session, event, name=event.label, inbound=event.is_inbound):
         ...  # handle the event: capture the transcript, run a tool, and so on
 ```
-
-`session.event_span(...)` opens a child run under the conversation root, records the scrubbed event payload as the span's input, and closes it when the block exits.
 
 <Note>
 Skip audio-only events — the chunks of agent speech. They arrive in the thousands over a short conversation and would bury the trace, so play them to the speaker but don't span them.
 </Note>
 
 <Note>
-`event_span` and the `LiveEvent` wrapper (which exposes readable properties such as `is_audio_only` and `label`, so the loop isn't a nest of `if event.content and event.content.parts and ...` checks) are small helpers from the [voice demo repository](https://github.com/langchain-ai/voice-demo/blob/main/adk/events.py). Adapt them to your own code.
+We've defined a `LiveEvent` wrapper with useful helper functions. You can find it in our [demo repository](https://github.com/langchain-ai/voice-demo/blob/main/src/voice_demo/adk/events.py). Adapt the implementation to your own code.
 </Note>
+
+## Attach audio
+
+<Info>
+Audio rates differ by direction: ADK Live expects 16 kHz PCM16 input and produces 24 kHz output. If your microphone capture isn't 16 kHz, resample it on the send path.
+</Info>
+
+Attach a single recording of the whole conversation to the root run so you can listen to it alongside the transcript. Two things make the recording faithful to what actually happened:
+
+- **One combined file.** Record both sides into a single stereo WAV (the user's mic on the left channel, the agent's audio on the right) rather than separate per-event clips. Interruptions then show up as overlap between the two channels.
+- **Recorded as close to the client as possible.** Capture the agent's audio at the playout boundary, what was sent to the speaker, not as `inline_data` arrives off the wire. This way the recording reflects what the user actually heard, including speech cut off by a barge-in.
+
+Record both channels as the conversation runs: write the user's mic frames as you send them to ADK, and tap the speaker for the agent's audio so audio flushed on barge-in never reaches the recording. Wrap the event loop in a `try`/`finally` so the root run is always finalized — even on error — then build the stereo WAV and attach it with the [attachments API](/langsmith/upload-files-with-traces):
+
+```python
+from langsmith.schemas import Attachment
+
+try:
+    ...  # the run_live event loop from Step 3
+except Exception as exc:
+    session.error = f"{type(exc).__name__}: {exc}"  # surface failures on the root run
+finally:
+    # Build the stereo WAV from the recorded chunks, attach it, and close the run
+    session.attachments = {"conversation": Attachment(mime_type="audio/wav", data=wav_bytes)}
+    session.end()
+    session.patch()
+```
+
+The demo repository wraps the full recording flow for each framework: mic resampling, speaker-tap capture, and stereo WAV reconstruction. For Gemini Live, see the [ADK agent](https://github.com/langchain-ai/voice-demo/blob/main/src/voice_demo/adk/agent.py) and the shared [recording helpers](https://github.com/langchain-ai/voice-demo/blob/main/src/voice_demo/sdk_tracing.py).
+
+For the cross-provider rationale, see [Record a single combined audio file](/langsmith/trace-voice-fundamentals#record-a-single-combined-audio-file).
 
 ## Troubleshooting
 

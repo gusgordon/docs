@@ -46,7 +46,7 @@ OPENAI_API_KEY=<your-openai-api-key>
 
 LiveKit emits OpenTelemetry spans, but most of the useful data rides in LiveKit-specific attributes that LangSmith doesn't recognize by default. A custom span processor translates those attributes so your traces render properly in LangSmith.
 
-Add the [custom span processor file](https://github.com/langchain-ai/voice-demo/blob/main/livekit/langsmith_processor.py) and save it as `langsmith_processor.py` in your project directory.
+Add the [custom span processor file](https://github.com/langchain-ai/voice-demo/blob/main/src/voice_demo/livekit/processor.py) and save it as `langsmith_processor.py` in your project directory.
 
 <Accordion title="What does the span processor do?">
 
@@ -83,7 +83,7 @@ load_dotenv()
 from livekit import agents
 from livekit.agents import AgentServer, AgentSession, Agent
 from livekit.agents.telemetry import set_tracer_provider
-from livekit.plugins import silero
+from livekit.plugins import openai, silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 from opentelemetry.sdk.trace import TracerProvider
 
@@ -160,9 +160,9 @@ Run your voice agent in console mode for local testing:
 python agent.py console
 ```
 
-Your agent will start and connect to LiveKit. Speak through your microphone, and all traces will automatically appear in LangSmith. Here is an example of a trace in LangSmith: [LangSmith trace with LiveKit](https://smith.langchain.com/public/0f583c03-6d2a-4a2c-a043-9588e387cb55/r)
+Your agent will start and connect to LiveKit. Speak through your microphone, and all traces will automatically appear in LangSmith.
 
-View the complete [agent.py code](https://github.com/langchain-ai/voice-demo/blob/main/livekit/agent.py).
+View the complete [agent.py code](https://github.com/langchain-ai/voice-demo/blob/main/src/voice_demo/livekit/agent.py).
 
 ## Advanced usage
 
